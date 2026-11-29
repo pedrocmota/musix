@@ -17,7 +17,9 @@
         "height": 560,
         "resizable": false,
         "maximizable": false,
-        "center": true
+        "center": true,
+        "theme": "Dark",
+        "backgroundColor": "#0f0e17"
       }
     ],
     "security": {
