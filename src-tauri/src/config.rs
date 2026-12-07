@@ -47,8 +47,15 @@ pub fn cfg_path() -> PathBuf {
     data_dir().join("musix.cfg")
 }
 
-pub fn status_path() -> PathBuf {
-    data_dir().join("status.txt")
+fn device_cfg_path(guid: &str) -> PathBuf {
+    data_dir().join(format!("musix-{}.cfg", guid.to_ascii_lowercase()))
+}
+
+fn status_path(guid: Option<&str>) -> PathBuf {
+    match guid {
+        Some(g) => data_dir().join(format!("status-{}.txt", g.to_ascii_lowercase())),
+        None => data_dir().join("status.txt"),
+    }
 }
 
 pub fn log_path() -> PathBuf {
@@ -72,19 +79,21 @@ fn get_str(kv: &[(String, String)], key: &str) -> String {
     kv.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()).unwrap_or_default()
 }
 
-pub fn read_config() -> Config {
-    let d = Config::default();
-    match std::fs::read_to_string(cfg_path()) {
-        Ok(text) => {
-            let kv = parse_kv(&text);
-            Config {
-                enabled: get_int(&kv, "enabled", 1) != 0,
-                voice_cancel: get_int(&kv, "voicecancel", 0) != 0,
-                pitch: get_int(&kv, "pitch", 0).clamp(-4, 4),
-                order: if get_int(&kv, "order", 0) != 0 { 1 } else { 0 },
-            }
-        }
-        Err(_) => d,
+fn parse_config(text: &str) -> Config {
+    let kv = parse_kv(text);
+    Config {
+        enabled: get_int(&kv, "enabled", 1) != 0,
+        voice_cancel: get_int(&kv, "voicecancel", 0) != 0,
+        pitch: get_int(&kv, "pitch", 0).clamp(-4, 4),
+        order: if get_int(&kv, "order", 0) != 0 { 1 } else { 0 },
+    }
+}
+
+pub fn read_config(guid: Option<&str>) -> Config {
+    let device = guid.map(device_cfg_path).and_then(|p| std::fs::read_to_string(p).ok());
+    match device.or_else(|| std::fs::read_to_string(cfg_path()).ok()) {
+        Some(text) => parse_config(&text),
+        None => Config::default(),
     }
 }
 
@@ -98,19 +107,20 @@ pub fn config_text(c: &Config) -> String {
     )
 }
 
-pub fn write_config(c: &Config) -> Result<(), String> {
+pub fn write_config(guid: Option<&str>, c: &Config) -> Result<(), String> {
     let dir = data_dir();
     if !dir.is_dir() {
         return Err("err.config_dir".into());
     }
-    std::fs::write(cfg_path(), config_text(c)).map_err(|e| format!("err.config_write|{}: {e}", cfg_path().display()))
+    let path = guid.map(device_cfg_path).unwrap_or_else(cfg_path);
+    std::fs::write(&path, config_text(c)).map_err(|e| format!("err.config_write|{}: {e}", path.display()))
 }
 
-pub fn read_status() -> Status {
+pub fn read_status(guid: Option<&str>) -> Status {
     let dir = data_dir();
     let config_writable = dir.is_dir()
         && std::fs::OpenOptions::new().append(true).create(true).open(cfg_path()).is_ok();
-    match std::fs::read_to_string(status_path()) {
+    match std::fs::read_to_string(status_path(guid)) {
         Ok(text) => {
             let kv = parse_kv(&text);
             Status {

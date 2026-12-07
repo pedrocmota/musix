@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <mmdeviceapi.h>
 #include <audioenginebaseapo.h>
 #include <audiomediatype.h>
 #include <ks.h>
@@ -17,6 +18,8 @@ static const wchar_t *APO_COPYRIGHT = L"Musix";
 static const UINT32   APO_FLAGS     = APO_FLAG_SAMPLESPERFRAME_MUST_MATCH | APO_FLAG_FRAMESPERSECOND_MUST_MATCH |
                                       APO_FLAG_BITSPERSAMPLE_MUST_MATCH | APO_FLAG_INPLACE;
 
+static const PROPERTYKEY PKEY_EndpointGuid = { { 0x1da5d803, 0xd492, 0x4edd, { 0x8c, 0x23, 0xe0, 0xc0, 0xff, 0xee, 0x7f, 0x0e } }, 4 };
+
 static HMODULE g_hModule = NULL;
 static volatile LONG g_objCount = 0;
 
@@ -27,6 +30,21 @@ static void GetMusixDir(wchar_t *out, size_t cch) {
     n = GetEnvironmentVariableW(L"ProgramData", pd, MAX_PATH);
     if (n == 0 || n >= MAX_PATH) StringCchCopyW(pd, MAX_PATH, L"C:\\ProgramData");
     StringCchPrintfW(out, cch, L"%s\\Musix", pd);
+}
+
+static bool CopyGuid(const wchar_t *s, wchar_t *out) {
+    if (!s || wcslen(s) != 38 || s[0] != L'{' || s[37] != L'}') return false;
+    wchar_t tmp[39];
+    for (int i = 0; i < 38; i++) {
+        wchar_t c = s[i];
+        if (c >= L'A' && c <= L'F') c = (wchar_t)(c - L'A' + L'a');
+        bool ok = i == 0 || i == 37 || c == L'-' || (c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f');
+        if (!ok) return false;
+        tmp[i] = c;
+    }
+    tmp[38] = 0;
+    StringCchCopyW(out, 39, tmp);
+    return true;
 }
 
 static void WriteTextFile(const wchar_t *path, const char *text) {
@@ -66,7 +84,7 @@ public:
 
     explicit CMusixAPO(IUnknown *pOuter)
         : m_ref(1), m_initialized(false), m_locked(false), m_chain(NULL),
-          m_thread(NULL), m_stop(NULL), m_lastWrite(0),
+          m_thread(NULL), m_stop(NULL), m_lastWrite(0), m_lastPath(NULL),
           m_cfgEnabled(1), m_cfgVC(0), m_cfgPitch(0), m_cfgOrder(0),
           m_curVC(0), m_curPitch(0), m_curOrder(0), m_rate(0), m_channels(0) {
         m_inner.self = this;
@@ -76,6 +94,8 @@ public:
         GetMusixDir(m_dir, MAX_PATH);
         StringCchPrintfW(m_cfgPath, MAX_PATH, L"%s\\musix.cfg", m_dir);
         StringCchPrintfW(m_statusPath, MAX_PATH, L"%s\\status.txt", m_dir);
+        m_devCfgPath[0] = 0;
+        m_guid[0] = 0;
         m_chain = new (std::nothrow) musix_chain_t;
         if (m_chain) musix_chain_init(m_chain);
     }
@@ -138,6 +158,12 @@ public:
         if (cbDataSize >= sizeof(APOInitBaseStruct) && pbyData) {
             const APOInitBaseStruct *b = reinterpret_cast<const APOInitBaseStruct *>(pbyData);
             if (b->clsid != CLSID_MusixMFX) return E_INVALIDARG;
+            if (cbDataSize >= sizeof(APOInitSystemEffects))
+                ReadEndpointGuid(reinterpret_cast<const APOInitSystemEffects *>(pbyData));
+        }
+        if (m_guid[0]) {
+            StringCchPrintfW(m_devCfgPath, MAX_PATH, L"%s\\musix-%s.cfg", m_dir, m_guid);
+            StringCchPrintfW(m_statusPath, MAX_PATH, L"%s\\status-%s.txt", m_dir, m_guid);
         }
         m_initialized = true;
         return S_OK;
@@ -180,7 +206,9 @@ public:
         m_locked = true;
         LeaveCriticalSection(&m_cs);
 
-        LoadConfigFile();
+        ULONGLONG wt = 0;
+        const wchar_t *cfgPath = StatConfig(&wt);
+        if (cfgPath) LoadConfigFile(cfgPath);
         StartConfigThread();
         WriteStatus(true);
         return S_OK;
@@ -277,6 +305,39 @@ private:
         return APOERR_FORMAT_NOT_SUPPORTED;
     }
 
+    void ReadEndpointGuid(const APOInitSystemEffects *init) {
+        if (init->pAPOEndpointProperties) {
+            PROPVARIANT v;
+            PropVariantInit(&v);
+            bool ok = SUCCEEDED(init->pAPOEndpointProperties->GetValue(PKEY_EndpointGuid, &v)) &&
+                      v.vt == VT_LPWSTR && CopyGuid(v.pwszVal, m_guid);
+            PropVariantClear(&v);
+            if (ok) return;
+        }
+        IMMDeviceCollection *col = init->pDeviceCollection;
+        UINT n = 0;
+        if (!col || FAILED(col->GetCount(&n)) || n == 0) return;
+        IMMDevice *dev = NULL;
+        if (FAILED(col->Item(n - 1, &dev)) || !dev) return;
+        LPWSTR id = NULL;
+        if (SUCCEEDED(dev->GetId(&id)) && id) {
+            CopyGuid(wcsrchr(id, L'{'), m_guid);
+            CoTaskMemFree(id);
+        }
+        dev->Release();
+    }
+
+    const wchar_t *StatConfig(ULONGLONG *wt) const {
+        WIN32_FILE_ATTRIBUTE_DATA fad;
+        const wchar_t *p = m_devCfgPath;
+        if (!p[0] || !GetFileAttributesExW(p, GetFileExInfoStandard, &fad)) {
+            p = m_cfgPath;
+            if (!GetFileAttributesExW(p, GetFileExInfoStandard, &fad)) return NULL;
+        }
+        *wt = ((ULONGLONG)fad.ftLastWriteTime.dwHighDateTime << 32) | fad.ftLastWriteTime.dwLowDateTime;
+        return p;
+    }
+
     static int ParseInt(const char *s) {
         int sign = 1, v = 0;
         while (*s == ' ' || *s == '\t') s++;
@@ -303,8 +364,8 @@ private:
         }
     }
 
-    void LoadConfigFile() {
-        HANDLE h = CreateFileW(m_cfgPath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+    void LoadConfigFile(const wchar_t *path) {
+        HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
                                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
         if (h == INVALID_HANDLE_VALUE) return;
         char buf[4096];
@@ -316,6 +377,7 @@ private:
         if (!ok) return;
         buf[n] = 0;
         m_lastWrite = ((ULONGLONG)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
+        m_lastPath = path;
 
         char *p = buf;
         while (*p) {
@@ -332,10 +394,9 @@ private:
     static DWORD WINAPI ConfigThreadProc(LPVOID arg) {
         CMusixAPO *self = static_cast<CMusixAPO *>(arg);
         while (WaitForSingleObject(self->m_stop, 150) == WAIT_TIMEOUT) {
-            WIN32_FILE_ATTRIBUTE_DATA fad;
-            if (!GetFileAttributesExW(self->m_cfgPath, GetFileExInfoStandard, &fad)) continue;
-            ULONGLONG wt = ((ULONGLONG)fad.ftLastWriteTime.dwHighDateTime << 32) | fad.ftLastWriteTime.dwLowDateTime;
-            if (wt != self->m_lastWrite) self->LoadConfigFile();
+            ULONGLONG wt = 0;
+            const wchar_t *p = self->StatConfig(&wt);
+            if (p && (p != self->m_lastPath || wt != self->m_lastWrite)) self->LoadConfigFile(p);
         }
         return 0;
     }
@@ -374,10 +435,12 @@ private:
     musix_chain_t    *m_chain;
     HANDLE            m_thread, m_stop;
     ULONGLONG         m_lastWrite;
+    const wchar_t    *m_lastPath;
     volatile LONG     m_cfgEnabled, m_cfgVC, m_cfgPitch, m_cfgOrder;
     int               m_curVC, m_curPitch, m_curOrder;
     int               m_rate, m_channels;
-    wchar_t           m_dir[MAX_PATH], m_cfgPath[MAX_PATH], m_statusPath[MAX_PATH];
+    wchar_t           m_dir[MAX_PATH], m_cfgPath[MAX_PATH], m_devCfgPath[MAX_PATH], m_statusPath[MAX_PATH];
+    wchar_t           m_guid[39];
 };
 
 class CMusixFactory : public IClassFactory {

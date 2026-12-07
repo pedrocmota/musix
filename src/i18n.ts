@@ -1,8 +1,8 @@
-import { useCallback, useState } from "react";
+import {useCallback, useState} from "react"
 
-export type Lang = "pt" | "en";
+export type Lang = "pt" | "en"
 
-const STORAGE_KEY = "musix.lang";
+const STORAGE_KEY = "musix.lang"
 
 const dict = {
   pt: {
@@ -12,7 +12,6 @@ const dict = {
     effect: "Efeito",
     enabled: "Ligado",
     voiceCancel: "Cancelar voz",
-    voiceCancelHint: "Remove o que está no centro do estéreo, mantendo o grave (VoiceCancel)",
     pitch: "Tom",
     pitchHint: "Semitons, de -4 a +4",
     pitchValue: "Karaoke {n}",
@@ -20,13 +19,20 @@ const dict = {
     pitchDown: "Descer um semitom",
     order: "Tom antes do cancelamento",
     orderHint: "Ordem invertida dos dois efeitos",
-    statusNone: "O Musix ainda não está em nenhuma saída. Abra as configurações para instalar.",
-    statusNotLoaded: "APO ainda não carregou: toque um som em uma saída instalada.",
-    statusProcessing: "Processando · {rate} Hz · {channels} canais",
+    output: "Saída de áudio",
+    volume: "Volume",
+    balance: "Balanço",
+    volumeDown: "Diminuir volume",
+    volumeUp: "Aumentar volume",
+    mute: "Silenciar",
+    unmute: "Reativar som",
+    statusNotInstalled: "O Musix não está instalado nesta saída.",
+    statusNotLoaded: "O efeito ainda não carregou nesta saída: toque algum som nela.",
+    apoOutdated: "O efeito instalado é de uma versão anterior do Musix.",
+    update: "Atualizar",
+    updating: "Atualizando…",
+    statusProcessing: "Processando · {rate} kHz · {channels} canais",
     statusIdle: "Pronto, sem som tocando no momento (último stream: {time}).",
-    installedIn: "Instalado em: {name}.",
-    installedCount: "Instalado em {n} saídas.",
-    defaultNotInstalled: " A saída padrão ({name}) não tem o Musix.",
     outputs: "Saídas de áudio",
     refresh: "Atualizar",
     default: "Padrão",
@@ -50,6 +56,7 @@ const dict = {
     "err.invalid_guid": "Identificador de saída inválido.",
     "err.exe": "Caminho do executável desconhecido",
     "err.enumerate": "Falha ao enumerar as saídas de áudio",
+    "err.volume": "Não foi possível alterar o volume",
   },
   en: {
     subtitle: "Realtek Audio Console's Karaoke on any sound card",
@@ -58,7 +65,6 @@ const dict = {
     effect: "Effect",
     enabled: "Enabled",
     voiceCancel: "Voice cancel",
-    voiceCancelHint: "Removes what sits in the center of the stereo image, keeping the bass (VoiceCancel)",
     pitch: "Pitch",
     pitchHint: "Semitones, from -4 to +4",
     pitchValue: "Karaoke {n}",
@@ -66,13 +72,20 @@ const dict = {
     pitchDown: "Down one semitone",
     order: "Pitch before voice cancel",
     orderHint: "Reversed order of the two effects",
-    statusNone: "Musix is not installed on any output yet. Open the settings to install it.",
-    statusNotLoaded: "The APO has not loaded yet: play some audio on an installed output.",
-    statusProcessing: "Processing · {rate} Hz · {channels} channels",
+    output: "Audio output",
+    volume: "Volume",
+    balance: "Balance",
+    volumeDown: "Volume down",
+    volumeUp: "Volume up",
+    mute: "Mute",
+    unmute: "Unmute",
+    statusNotInstalled: "Musix is not installed on this output.",
+    statusNotLoaded: "The effect has not loaded on this output yet: play some audio on it.",
+    apoOutdated: "The installed effect is from an older version of Musix.",
+    update: "Update",
+    updating: "Updating…",
+    statusProcessing: "Processing · {rate} kHz · {channels} channels",
     statusIdle: "Ready, nothing playing right now (last stream: {time}).",
-    installedIn: "Installed on: {name}.",
-    installedCount: "Installed on {n} outputs.",
-    defaultNotInstalled: " The default output ({name}) does not have Musix.",
     outputs: "Audio outputs",
     refresh: "Refresh",
     default: "Default",
@@ -96,50 +109,51 @@ const dict = {
     "err.invalid_guid": "Invalid output identifier.",
     "err.exe": "Unknown executable path",
     "err.enumerate": "Failed to enumerate audio outputs",
+    "err.volume": "Could not change the volume",
   },
-} as const;
+} as const
 
-export type Key = keyof typeof dict.pt;
+export type Key = keyof typeof dict.pt
 
 export const LANGS: { id: Lang; label: string }[] = [
   { id: "pt", label: "Português" },
   { id: "en", label: "English" },
-];
+]
 
 function detect(): Lang {
   try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved === "pt" || saved === "en") return saved;
+    const saved = localStorage.getItem(STORAGE_KEY)
+    if (saved === "pt" || saved === "en") return saved
   } catch {}
-  return navigator.language.toLowerCase().startsWith("pt") ? "pt" : "en";
+  return navigator.language.toLowerCase().startsWith("pt") ? "pt" : "en"
 }
 
 export function useI18n() {
-  const [lang, setLangState] = useState<Lang>(detect);
+  const [lang, setLangState] = useState<Lang>(detect)
   const setLang = useCallback((l: Lang) => {
-    setLangState(l);
+    setLangState(l)
     try {
-      localStorage.setItem(STORAGE_KEY, l);
+      localStorage.setItem(STORAGE_KEY, l)
     } catch {}
-  }, []);
+  }, [])
   const t = useCallback(
     (key: Key, params?: Record<string, string | number>) => {
-      let s: string = dict[lang][key] ?? dict.en[key] ?? key;
-      if (params) for (const [k, v] of Object.entries(params)) s = s.replace(`{${k}}`, String(v));
-      return s;
+      let s: string = dict[lang][key] ?? dict.en[key] ?? key
+      if (params) for (const [k, v] of Object.entries(params)) s = s.replace(`{${k}}`, String(v))
+      return s
     },
     [lang],
-  );
+  )
   const terr = useCallback(
     (e: unknown) => {
-      const raw = String(e);
-      if (!raw.startsWith("err.")) return raw;
-      const [key, ...rest] = raw.split("|");
-      const detail = rest.join("|");
-      const base = (dict[lang] as Record<string, string>)[key] ?? key;
-      return detail ? `${base}: ${detail}` : base;
+      const raw = String(e)
+      if (!raw.startsWith("err.")) return raw
+      const [key, ...rest] = raw.split("|")
+      const detail = rest.join("|")
+      const base = (dict[lang] as Record<string, string>)[key] ?? key
+      return detail ? `${base}: ${detail}` : base
     },
     [lang],
-  );
-  return { lang, setLang, t, terr };
+  )
+  return { lang, setLang, t, terr }
 }

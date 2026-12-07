@@ -13,6 +13,13 @@ use crate::state::{self, CLSID, KEY_DISABLEFX};
 
 const APO_DLL: &[u8] = include_bytes!("../resources/MusixAPO.dll");
 
+pub fn apo_outdated() -> bool {
+    match std::fs::read(config::program_dir().join("MusixAPO.dll")) {
+        Ok(bytes) => bytes != APO_DLL,
+        Err(_) => false,
+    }
+}
+
 pub struct Log {
     file: Option<std::fs::File>,
     lang: Lang,

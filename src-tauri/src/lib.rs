@@ -6,6 +6,7 @@ mod installer;
 mod sec;
 mod services;
 mod state;
+mod volume;
 
 use serde::Serialize;
 use tauri::Manager;
@@ -51,19 +52,58 @@ async fn list_outputs() -> Result<Vec<Output>, String> {
     tauri::async_runtime::spawn_blocking(outputs_now).await.map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
-fn get_config() -> config::Config {
-    config::read_config()
+fn device(guid: &Option<String>) -> Result<Option<&str>, String> {
+    match guid.as_deref() {
+        Some(g) if !state::valid_guid(g) => Err("err.invalid_guid".into()),
+        g => Ok(g),
+    }
 }
 
 #[tauri::command]
-fn set_config(config: config::Config) -> Result<(), String> {
-    config::write_config(&config)
+fn get_config(guid: Option<String>) -> Result<config::Config, String> {
+    Ok(config::read_config(device(&guid)?))
 }
 
 #[tauri::command]
-fn get_status() -> config::Status {
-    config::read_status()
+fn set_config(guid: Option<String>, config: config::Config) -> Result<(), String> {
+    config::write_config(device(&guid)?, &config)
+}
+
+#[tauri::command]
+fn get_status(guid: Option<String>) -> Result<config::Status, String> {
+    Ok(config::read_status(device(&guid)?))
+}
+
+#[tauri::command]
+fn apo_outdated() -> bool {
+    installer::apo_outdated()
+}
+
+async fn on_endpoint<T: Send + 'static>(guid: String, f: impl FnOnce(&str) -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    if !state::valid_guid(&guid) {
+        return Err("err.invalid_guid".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || f(&guid)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn get_volume(guid: String) -> Result<volume::Volume, String> {
+    on_endpoint(guid, volume::get).await
+}
+
+#[tauri::command]
+async fn set_volume(guid: String, level: f32) -> Result<(), String> {
+    on_endpoint(guid, move |g| volume::set_level(g, level)).await
+}
+
+#[tauri::command]
+async fn set_balance(guid: String, balance: f32) -> Result<(), String> {
+    on_endpoint(guid, move |g| volume::set_balance(g, balance)).await
+}
+
+#[tauri::command]
+async fn set_mute(guid: String, muted: bool) -> Result<(), String> {
+    on_endpoint(guid, move |g| volume::set_mute(g, muted)).await
 }
 
 #[tauri::command]
@@ -121,11 +161,29 @@ pub fn run() {
                 let _ = w.set_focus();
             }
         }))
+        .setup(|app| {
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(4));
+                if let Some(w) = handle.get_webview_window("main") {
+                    if !w.is_visible().unwrap_or(true) {
+                        let _ = w.show();
+                        let _ = w.set_focus();
+                    }
+                }
+            });
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             list_outputs,
             get_config,
             set_config,
             get_status,
+            apo_outdated,
+            get_volume,
+            set_volume,
+            set_balance,
+            set_mute,
             launch_args,
             install_output,
             uninstall_output

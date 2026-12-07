@@ -30,3 +30,10 @@ export interface ActionResult {
   code: number;
   log: string;
 }
+
+export interface Volume {
+  level: number;
+  balance: number;
+  muted: boolean;
+  channels: number;
+}
